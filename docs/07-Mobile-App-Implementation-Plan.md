@@ -205,7 +205,7 @@ Chosen for three constraints simultaneously: (a) **cross-platform parity with a 
 
 #### S3.6 — Quick-date fallback & category shelf-life presets
 - T3.6.1 Quick-date chips: `+3d · +7d · +2w · +1mo · +3mo · +1yr` (per US-021).
-- T3.6.2 Category shelf-life presets (e.g. dairy ≈ +7d, canned ≈ +1yr) seed the default when no date is detected.
+- T3.6.2 Category shelf-life presets (e.g. dairy ≈ +7d, canned ≈ +1yr) seed the default when no date is detected. For fresh **fruit & vegetables**, the richer item-level produce engine in **S3.15** supersedes the flat category number.
 - T3.6.3 Tunable presets in settings (stretch).
 - **AC:** with the camera never finding a date, a plausible date is one tap away for every category.
 
@@ -260,6 +260,17 @@ Chosen for three constraints simultaneously: (a) **cross-platform parity with a 
 - T3.14.4 Items still without a usable date are excluded from urgency alerts (E4/E6) until dated, and clearly marked as such.
 - **AC:** an item can be logged with no date and later dated from the backlog in ≤ 5 s; dateless items never produce false expiry alerts.
 
+#### S3.15 — Fresh produce quick-add & shelf-life knowledge base `Phase 2`
+> Fruit & vegetables (Romanian *legume/fructe*) usually have **no barcode and no printed date** — and are the highest-waste category — so an item-level shelf-life *estimate* is their **primary** date source, not a fallback. This flow is camera-free and the fastest in the app.
+- T3.15.1 **Shelf-life knowledge base** (~80–150 common fruit & veg): each entry `{ key, name{en,sv}, emoji, baseDays, byStorage: {counter, fridge, pantry, freezer}, ripenessAdjust }`. Seed from **USDA FoodKeeper** (public-domain storage timelines), adjusted for EU/Nordic habits.
+- T3.15.2 **Ship as static JSON bundled in the app, OTA-updatable (EAS Update)** → **zero backend cost**, no per-lookup call (aligns with §7 FinOps).
+- T3.15.3 **"Add fresh produce" fast path:** searchable visual grid (emoji/icon) of common produce; tap item → prefilled estimated date; no camera/barcode required.
+- T3.15.4 **Storage-location modifier:** default the estimate from the chosen container's `storageType` (T2.4); allow per-item pick/override; recompute on change (apple: counter ≈ 1 wk vs fridge ≈ 3–4 wk; potatoes prefer pantry).
+- T3.15.5 Optional **ripeness adjuster** (unripe / ripe / very ripe) shifting the estimate ±.
+- T3.15.6 Dates set here are `expirySource: category`, `expiryEstimated: true` (shown as "≈"), and feed the **personal learning loop** (extends S3.7) so per-item overrides stick ("you keep bananas ~7 days").
+- T3.15.7 Unknown/unlisted produce → broad *fruit* / *vegetable* default; offer to remember it.
+- **AC:** adding "🍌 bananas" yields a sensible estimated date in ≤ 2 taps with no camera; the estimate shifts correctly with storage location; a personal override is remembered next time.
+
 ---
 
 ### E1 — Auth & onboarding `Phase 1`
@@ -269,6 +280,7 @@ Chosen for three constraints simultaneously: (a) **cross-platform parity with a 
 
 ### E2 — Containers (cupboards) `Phase 1`
 - S2.1 CRUD (name, emoji, color; max 20 free) — US-010/011. S2.2 Reorder drag-and-drop — US-012. S2.3 Inline quick-create from capture.
+- **S2.4 Storage type** — optional `storageType` on each container (`counter / fridge / pantry / freezer`), inferred from name/emoji on create with one-tap override. Feeds the produce shelf-life estimates (S3.15.4). *AC:* a container carries a storage type that changes produce date suggestions.
 - **AC:** create/edit/delete/reorder work offline and sync; swipe actions parity on both OSes.
 
 ### E4 — Dashboard & urgency views `Phase 2`
@@ -384,7 +396,7 @@ The build deliberately front-loads the friction-killer to validate the North-Sta
 |-----------|----------|---------------|
 | **M0 — Foundations** | E0 | Dev clients build via EAS; CI green; data layer tested. |
 | **M1 — Capture vertical slice ⭐** | E3 (S3.1–S3.5, S3.9, S3.12) + minimal E1/E2 | A real user logs an item with an OCR date end-to-end; North-Star instrumented. |
-| **M2 — Capture excellence** | E3 remainder (S3.6–S3.8, S3.10, **S3.13 receipt, S3.14 deferred-date**) + E4 + E5 | Median time-to-log ≤ 8 s, auto-date acceptance ≥ 80% on internal testers; receipt import + "Add dates" backlog working. |
+| **M2 — Capture excellence** | E3 remainder (S3.6–S3.8, S3.10, **S3.13 receipt, S3.14 deferred-date, S3.15 produce KB**) + E4 + E5 | Median time-to-log ≤ 8 s, auto-date acceptance ≥ 80% on internal testers; receipt import, "Add dates" backlog, and camera-free produce quick-add working. |
 | **M3 — Retention loop** | E6 + E7 + E9 | Anti-spam push + weekly email + stats; GDPR + SV/EN. |
 | **M4 — Hardware** | E8 | Pair + sync with a real XIAO tag; opportunistic recalc. |
 | **M5 — Harden & ship** | E10 sign-off + E11 | NFR matrix green on both OSes; TestFlight + Play Internal; 30-day field test. |
