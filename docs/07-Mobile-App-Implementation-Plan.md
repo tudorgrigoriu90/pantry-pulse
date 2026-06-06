@@ -147,6 +147,21 @@ Chosen for three constraints simultaneously: (a) **cross-platform parity with a 
 
 > **Mission:** make logging an item — *especially its expiry date* — feel like nothing. Target: median ≤ 8 s, ≥ 80% auto-date acceptance. This epic gets the deepest tasking and the most test coverage in the project.
 
+#### Capture model — two axes, one converging pipeline
+> The organising principle: **identity and expiry are separate questions, answered by interchangeable sources, in any order — and expiry is *always* optional/deferrable.** Many producers, one normalized draft, one committer. This is what keeps "multiple flows" from becoming multiple codebases or a confusing UI.
+
+| Axis | Sources (producers) |
+|------|---------------------|
+| **Identity** — *what is it?* | barcode→Open Food Facts · receipt line item · manual name · re-add from history · (later) photo recognition |
+| **Expiry** — *when?* — **optional, deferrable** | OCR printed date · quick-date chip · category shelf-life preset · per-product memory · manual · **none / "add later"** |
+| **Entry mode** | single item · batch (receipt or rapid-scan) |
+
+- **Converging pipeline:** every flow emits a normalized `DraftItem { identity, expiry?, container?, source }`. All drafts flow through **one** review/confirm screen and **one** committer (single save path to test, regardless of flow). Batch flows (receipt, rapid-scan) reuse the same review screen.
+- **Date provenance:** each product records *how* its date was set — `expirySource: ocr | manual | quick | category | memory | none` (+ `expiryEstimated: boolean`). Drives UI (show "≈" for estimates), the learning loop (S3.7), and per-source acceptance analytics (S3.12).
+- **Expiry never blocks a save.** Identity is enough to log "I have this"; the date can be added now, deferred, or skipped. See S3.14 for the deferred path and **OQ-7** (skip behaviour) in §10.
+- **One front door:** a single **Add** entry point opens live capture by default (barcode + date); *Scan receipt · Add manually · From history* are one tap away. Flows converge; the UI feels like one thing.
+- **Data-model impact (refines `01-PRD.md §5`):** `product.expiryDate` becomes **optional**; add `expirySource`, `expiryEstimated`, and a `status` value `needs_date`. Update Firestore converters (T0.3.1) and security rules accordingly.
+
 #### S3.1 — Camera foundation
 - T3.1.1 Integrate react-native-vision-camera v4; permissions flow with graceful denial + Settings deep-link.
 - T3.1.2 Performance config: frame processor at throttled FPS (~5), process a **center ROI crop** (not full frame), downscale before OCR.
@@ -159,7 +174,8 @@ Chosen for three constraints simultaneously: (a) **cross-platform parity with a 
 - T3.2.2 Open Food Facts lookup via TanStack Query; map to {name, brand, category}.
 - T3.2.3 Cache results in MMKV; **offline path**: cache hit prefills with no network.
 - T3.2.4 Miss/unknown-barcode handling → seamless drop into manual entry (S3.9) with barcode retained.
-- **AC:** known EU barcode prefills name+category in < 1.5 s (p50); offline repeat scan prefills instantly.
+- T3.2.5 **Identity ≠ expiry:** once identified, the item is immediately saveable **with no date** (expiry deferred to S3.3/S3.6/S3.14). Date capture is an offered next step, never a gate.
+- **AC:** known EU barcode prefills name+category in < 1.5 s (p50); offline repeat scan prefills instantly; an identified item can be committed without an expiry in ≤ 2 taps.
 
 #### S3.3 — ⭐ Expiry-date OCR capture (centrepiece)
 - T3.3.1 `TextRecognizer` interface; adapters: ML Kit Text Recognition v2 (Android), Apple Vision `VNRecognizeTextRequest` (iOS). Parity-tested to the same app-facing output.
@@ -224,7 +240,25 @@ Chosen for three constraints simultaneously: (a) **cross-platform parity with a 
 - T3.12.1 Funnel events: camera_opened → barcode_hit → date_locked → saved, with durations.
 - T3.12.2 Compute & dashboard **median time-to-log** and **auto-date acceptance rate** (§1).
 - T3.12.3 Privacy: event metadata only, no images, no PII; respects analytics opt-out.
-- **AC:** the two North-Star metrics are visible in PostHog from the first internal build.
+- T3.12.4 Segment funnel + acceptance by **flow** (live · receipt · manual · history) and **date source** (`expirySource`) to learn which producers actually work.
+- **AC:** the two North-Star metrics are visible in PostHog from the first internal build, sliceable by flow and date source.
+
+#### S3.13 — Receipt capture → triage list `Phase 2`
+> Batch *identity* producer for the "just got home from shopping" moment. Reference to beat: NoWaste's receipt scanner (`05-Competitive-Analysis.md`). Higher build cost → phased just behind live capture.
+- T3.13.1 Capture/scan receipt image; on-device OCR (reuse the `TextRecognizer` from S3.3) → raw text lines.
+- T3.13.2 Line parser: detect item lines; **filter non-items** (deposit/pant, discount, subtotal, total, VAT, card lines); strip price/qty columns; handle multi-store layouts.
+- T3.13.3 Fuzzy-match each item name to Open Food Facts / a category (names are abbreviated & noisy, e.g. `MJÖLK ARLA 1.5%`); attach a confidence.
+- T3.13.4 **Triage list UI** (reuses the S3.8 batch review screen): per line → keep (set date via quick-date/category/manual) **or skip (exclude entirely)**; edit name/category; bulk-assign container.
+- T3.13.5 Kept items carry **no printed expiry** → land as `needs_date` / category-estimate per **OQ-7**; never auto-commit without review.
+- **AC:** a typical Nordic grocery receipt yields an editable item list with ≥ ~70% of food lines correctly identified; non-item lines are excluded by default; one **Save all** commits the kept items.
+
+#### S3.14 — Deferred / optional expiry & "Add dates" backlog `Phase 2`
+> Makes "expiry is optional" a real, recoverable state instead of a dead end — the friction-killer behind your point #3.
+- T3.14.1 Allow committing any item with `expirySource: none` (status `needs_date`), per **OQ-7** default behaviour.
+- T3.14.2 **"Add dates" backlog** view: all `needs_date` items, fastest-path date entry (quick-date / OCR / category) to clear them one tap at a time.
+- T3.14.3 Gentle, non-spammy nudge (in-app surface; respects notification anti-spam rules) when the backlog is non-empty — never nags.
+- T3.14.4 Items still without a usable date are excluded from urgency alerts (E4/E6) until dated, and clearly marked as such.
+- **AC:** an item can be logged with no date and later dated from the backlog in ≤ 5 s; dateless items never produce false expiry alerts.
 
 ---
 
@@ -350,7 +384,7 @@ The build deliberately front-loads the friction-killer to validate the North-Sta
 |-----------|----------|---------------|
 | **M0 — Foundations** | E0 | Dev clients build via EAS; CI green; data layer tested. |
 | **M1 — Capture vertical slice ⭐** | E3 (S3.1–S3.5, S3.9, S3.12) + minimal E1/E2 | A real user logs an item with an OCR date end-to-end; North-Star instrumented. |
-| **M2 — Capture excellence** | E3 remainder (S3.6–S3.8, S3.10) + E4 + E5 | Median time-to-log ≤ 8 s, auto-date acceptance ≥ 80% on internal testers. |
+| **M2 — Capture excellence** | E3 remainder (S3.6–S3.8, S3.10, **S3.13 receipt, S3.14 deferred-date**) + E4 + E5 | Median time-to-log ≤ 8 s, auto-date acceptance ≥ 80% on internal testers; receipt import + "Add dates" backlog working. |
 | **M3 — Retention loop** | E6 + E7 + E9 | Anti-spam push + weekly email + stats; GDPR + SV/EN. |
 | **M4 — Hardware** | E8 | Pair + sync with a real XIAO tag; opportunistic recalc. |
 | **M5 — Harden & ship** | E10 sign-off + E11 | NFR matrix green on both OSes; TestFlight + Play Internal; 30-day field test. |
@@ -381,6 +415,7 @@ The build deliberately front-loads the friction-killer to validate the North-Sta
 4. **"Medicines" category in v1** (OQ-3) — regulatory tone; *recommend defer or label clearly non-medical.*
 5. **Value estimate model** (OQ-4) — category price presets vs user input for the "€ saved" stat (E7).
 6. **Analytics vendor** — PostHog vs Firebase Analytics (both fit; PostHog gives richer funnels for the North-Star).
+7. **OQ-7 — Skip-date behaviour (S3.14):** when a user logs an item without a date, do we **(A)** store a true "no date" (`needs_date`, inert until filled) or **(B)** auto-assign the category shelf-life estimate (marked "estimated", refinable)? *Recommend **B by default, A available** for genuine non-perishables — keeps the alert loop alive at near-zero friction.* (Note: in the **receipt** flow, "skip" means exclude the line entirely, not "add without date".)
 
 ---
 
