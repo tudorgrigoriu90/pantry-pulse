@@ -18,6 +18,7 @@ via a mobile app with a barcode scanner and a 3-channel notification ecosystem
 | 04 | [Unit Economics](./04-Unit-Economics.md) | COGS, pricing, margins, scenarios, LTV/CAC |
 | 05 | [Competitive Analysis](./05-Competitive-Analysis.md) | Market map, competitors, gaps, failure lessons |
 | 06 | [Roadmap & Master Checklist](./06-Roadmap-Checklist.md) | Final tech decisions, execution plan, timeline |
+| 07 | [Mobile App Implementation Plan](./07-Mobile-App-Implementation-Plan.md) | Epics/stories/tasks, tech stack, NFRs, sequencing |
 
 ## Notes
 
