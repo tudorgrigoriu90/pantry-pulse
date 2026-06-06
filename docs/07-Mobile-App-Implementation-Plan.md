@@ -25,6 +25,7 @@ This is an execution document, not a vision deck. It is organized as **Epics →
 | Guardrail | p90 time-to-log | ≤ 20 s | Tail must not be miserable. |
 | Guardrail | Crash-free sessions | > 99.5% | Trust. |
 | Guardrail | Cold start (p50) | < 2.0 s | First impression. |
+| 💰 Guardrail | **Infra run-cost per 1,000 DAU** | **≈ €0 (free tier) → flat & predictable** | Cloud cost is what killed CozZo (`00-REVIEW.md` Risk #4). See §7. |
 
 These are wired into the app from day one (E10 / S10.7). **A feature that does not move or protect one of these does not ship in v1.**
 
@@ -32,7 +33,7 @@ These are wired into the app from day one (E10 / S10.7). **A feature that does n
 
 ## 2. Technology stack (Architecture Decision Record summary)
 
-Chosen for two constraints simultaneously: (a) **cross-platform parity with a single codebase**, and (b) **maximal fluency for an AI-led build** — i.e. the stack where Claude is strongest, with the largest, highest-quality training corpus and the most deterministic, well-documented APIs. TypeScript + React Native/Expo satisfies both decisively.
+Chosen for three constraints simultaneously: (a) **cross-platform parity with a single codebase**, (b) **maximal fluency for an AI-led build** — i.e. the stack where Claude is strongest, with the largest, highest-quality training corpus and the most deterministic, well-documented APIs, and (c) **lowest possible dev + run cost** — every choice below favours free tiers, on-device compute, and serverless/no-idle-cost infra. TypeScript + React Native/Expo satisfies all three decisively. The detailed cost engineering is in §7.
 
 | Layer | Choice | Rationale (Claude-mastery + parity) |
 |-------|--------|------|
@@ -280,6 +281,7 @@ Chosen for two constraints simultaneously: (a) **cross-platform parity with a si
 - **S10.7 Observability & North-Star wiring** — the §1 funnel and guardrails live in PostHog/Sentry from build one; dashboards reviewed weekly. *Gate:* metrics present before any new capture change merges.
 - **S10.8 Localization quality** — SV + EN reviewed by a native Swedish speaker; locale date/number formats (SE = ISO `YYYY-MM-DD`); no hard-coded strings (lint rule). *Gate:* pseudo-locale + missing-key check in CI.
 - **S10.9 Battery & thermal** — camera/OCR session caps; release camera on background/blur; profile a 2-minute batch session for thermal/drain. *Gate:* manual device thermal check each release.
+- **S10.10 Cost budget & FinOps** — model Firestore reads/writes + Cloud Function invocations **per active user per month** *before* enabling the Blaze plan; enforce the design rules in §7.1 (batched cron, denormalized counts, cache-first); track cloud spend per DAU in a dashboard with an anomaly alert; keep all dev tooling on free tiers (§7.2). *Gate:* a merged capture/notification change must not increase modeled reads-per-DAU without sign-off; monthly infra-cost review.
 
 ---
 
@@ -295,7 +297,52 @@ A story is Done only when: code + types + lint clean · unit/component tests cov
 
 ---
 
-## 7. Sequencing, milestones & critical path
+## 7. Cost engineering (dev + run / FinOps)
+
+> Explicit goal: **keep both development and ongoing run/maintenance cost as close to €0 as possible**, and where cost is unavoidable, make it *flat and predictable* rather than per-request and surprising. Guiding principle: **the cheapest backend call is the one you never make.** This is the same axis that bankrupted CozZo (`00-REVIEW.md` Risk #4), so it is engineered, not hoped for.
+
+### 7.1 Design rules that keep recurring cost ≈ €0
+- **On-device vision = zero per-scan cost.** OCR + barcode run locally (ML Kit / Apple Vision), avoiding cloud Vision APIs (~$1.50/1,000 images). At 10 logs/user/day this is the difference between free and a real bill. (Already the E3 design.)
+- **Cache-first everything.** Open Food Facts results and barcode→product maps live in MMKV; Firestore offline persistence serves reads from local cache. Network/DB calls only on cache miss.
+- **Firestore reads are the dominant cost — engineer them down.** Denormalize per-container urgency **counts** so the dashboard is O(1) reads, not a fan-out scan; paginate lists; scope listeners tightly; never use collection-group scans on the hot path.
+- **Minimize Cloud Function work.** The daily push **batches by timezone** (≤24 buckets/day, one query per bucket) instead of one invocation+scan per user; the weekly email batches likewise. This caps invocations *and* reads — the exact failure mode that killed CozZo.
+- **Free messaging tiers.** FCM is free at any scale; Resend covers ~700 weekly-digest users free (100/day), with **Amazon SES** as the cheap off-ramp (~$0.10/1,000) beyond that.
+- **Serverless only — no idle cost.** No always-on servers to pay for between requests.
+
+### 7.2 Free-tier ceiling map (when does it actually start costing money?)
+
+| Service | Free tier | Approx. ceiling | Beyond it |
+|---------|-----------|-----------------|-----------|
+| Firebase Auth | 50k MAU | ~50k users | Cheap per-MAU; negligible. |
+| Firestore | ~50k reads / 20k writes / 1 GiB per day | ~1–2k DAU **with §7.1 caching** | Blaze pay-as-you-go; cost stays low if reads stay low. |
+| Cloud Functions | 2M invocations/mo | Batched cron ≈ (24 + email batches)/day → trivial | Fractions of a cent. |
+| FCM (push) | Unlimited | — | Always free. |
+| Resend (email) | 100/day | ~700 weekly-digest users | SES ~$0.10/1,000. |
+| Open Food Facts | Free/open | — | Free; we cache to be polite. |
+| Sentry | 5k errors/mo | Small team | Cheap tier or self-host (GlitchTip). |
+| PostHog | 1M events/mo | ~10–12k active sessions/mo (~8 events/log) | Generous paid tier or self-host. |
+| EAS Build | Limited free builds | — | **`eas build --local` (free)** + EAS Update OTA to avoid rebuilds. |
+| GitHub Actions | 2,000 min/mo (free for public repos) | — | Cheap; or public-repo unlimited. |
+| Apple Developer | — | — | **$99/yr (unavoidable).** |
+| Google Play | — | — | **$25 one-time (unavoidable).** |
+
+**Net:** realistic infra run-cost is **€0 up to ~1–2k DAU**; the only guaranteed spend is the two store accounts (~€100/yr combined).
+
+### 7.3 Development & maintenance cost levers
+- **Single codebase (Expo)** ≈ half the maintenance of twin-native iOS+Android.
+- **OTA updates (EAS Update)** ship JS-only fixes without store review or a native rebuild — lower maintenance latency *and* lower build spend for the majority of fixes.
+- **Minimize native modules.** Every native dependency adds upgrade/maintenance burden and can break the managed workflow. Prefer Expo-managed APIs; each native dep (vision-camera, ble-plx) must justify its keep.
+- **Dependency discipline.** Renovate/Dependabot, pinned versions, minimal dependency count, prefer the standard library — fewer deps = less breakage = less maintenance time (the real long-tail cost).
+- **Types + tests + Sentry** front-load quality so debugging/regression cost (the dominant maintenance expense for an AI-built codebase) stays low.
+- **Free CI + local/EAS builds**; avoid paid macOS runners.
+- **Budget one Expo SDK upgrade per year** — the main predictable maintenance task for RN; everything else is incremental.
+
+### 7.4 Backend swappability off-ramp (ADR-003)
+The repository abstraction (S0.3) deliberately isolates the backend behind interfaces, so if Firestore's per-read pricing ever becomes material, migrating to **flat-priced infra** (Supabase/Postgres, or Cloudflare Workers + D1) is a contained change rather than a rewrite. **Designing for swap now is the cheapest insurance against future cost.** Do not migrate pre-emptively — instrument (S10.10) and decide on data.
+
+---
+
+## 8. Sequencing, milestones & critical path
 
 The build deliberately front-loads the friction-killer to validate the North-Star **before** investing in hardware/notifications — directly implementing the review's "build the app-only loop first, measure seconds-per-item."
 
@@ -312,7 +359,7 @@ The build deliberately front-loads the friction-killer to validate the North-Sta
 
 ---
 
-## 8. Risks & mitigations
+## 9. Risks & mitigations
 
 | Risk | Impact | Mitigation |
 |------|--------|-----------|
@@ -320,13 +367,13 @@ The build deliberately front-loads the friction-killer to validate the North-Sta
 | DD/MM vs MM/DD ambiguity | Wrong dates erode trust | ISO-first (SE), locale default, explicit disambiguation, plausibility filter (S3.4). |
 | Open Food Facts coverage gaps on fresh/Nordic SKUs | Many items have no barcode hit | Delightful manual entry (S3.9), category presets (S3.6), shelf-life memory (S3.7); measure hit-rate in field test. |
 | iOS background BLE / Android OEM battery killers | Sync unreliability, support load | Foreground/app-open-driven sync, documented limits, no false promises (E8/S10.2). |
-| Firestore/Functions cost at scale (killed CozZo) | Margin erosion | Per-timezone batched cron, model reads/invocations per DAU before Blaze; revisit ADR-001. |
+| Firestore/Functions cost at scale (killed CozZo) | Margin erosion | Full cost-engineering programme in **§7** + FinOps gate **S10.10**: on-device vision, cache-first, denormalized counts, per-timezone batched cron, model reads/invocations per DAU before Blaze; swappable backend off-ramp (ADR-003). |
 | Firestore offline conflict edge cases | Data integrity | LWW + surfaced merge; ADR-002 local-first fallback if field testing demands. |
 | Camera thermal/drain in batch mode | Bad UX, drain | Session caps, ROI crop, throttled FPS, release-on-blur (S3.1/S10.9). |
 
 ---
 
-## 9. Open decisions (need founder input)
+## 10. Open decisions (need founder input)
 
 1. **B1 LED thresholds** (from review) — confirm orange = 8–30 d, red = ≤7 d/expired so app urgency (E4) and firmware agree. *Recommend: yes.*
 2. **Launch languages** (OQ-1) — *Recommend SV + EN at launch.*
@@ -337,7 +384,7 @@ The build deliberately front-loads the friction-killer to validate the North-Sta
 
 ---
 
-## 10. Division of labour
+## 11. Division of labour
 
 **Claude:** all app code (TypeScript/Expo), the capture engine (E3), parser + tests, Cloud Functions, Firestore rules, CI/CD config, this plan's execution. **Tudor:** Firebase/EAS console + secrets, Apple/Google store accounts + submission, real-device testing (one iPhone + one mid-range Android), native-Swedish localization review, hardware/firmware side.
 
