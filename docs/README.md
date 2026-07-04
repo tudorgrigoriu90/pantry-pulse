@@ -19,6 +19,7 @@ via a mobile app with a barcode scanner and a 3-channel notification ecosystem
 | 05 | [Competitive Analysis](./05-Competitive-Analysis.md) | Market map, competitors, gaps, failure lessons |
 | 06 | [Roadmap & Master Checklist](./06-Roadmap-Checklist.md) | Final tech decisions, execution plan, timeline |
 | 07 | [Mobile App Implementation Plan](./07-Mobile-App-Implementation-Plan.md) | Epics/stories/tasks, tech stack, NFRs, sequencing |
+| 08 | [App Quality Review](./08-Quality-Review-App.md) | Product + code review of the `/app` build vs the PRD and plan |
 
 ## Notes
 
